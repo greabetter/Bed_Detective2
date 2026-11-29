@@ -59,6 +59,7 @@ DMA_HandleTypeDef hdma_sdio_rx;
 DMA_HandleTypeDef hdma_sdio_tx;
 
 SPI_HandleTypeDef hspi1;
+DMA_HandleTypeDef hdma_spi1_tx;
 
 UART_HandleTypeDef huart1;
 
@@ -454,7 +455,7 @@ static void MX_SPI1_Init(void)
   /* SPI1 parameter configuration*/
   hspi1.Instance = SPI1;
   hspi1.Init.Mode = SPI_MODE_MASTER;
-  hspi1.Init.Direction = SPI_DIRECTION_2LINES;
+  hspi1.Init.Direction = SPI_DIRECTION_1LINE;
   hspi1.Init.DataSize = SPI_DATASIZE_8BIT;
   hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
   hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
@@ -469,7 +470,13 @@ static void MX_SPI1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN SPI1_Init 2 */
-
+  /* 强制单向发送：屏幕只写不读，2LINES 下 MISO 悬空会不断触发 OVR → DMA 中断错误 */
+  if (hspi1.Init.Direction != SPI_DIRECTION_1LINE) {
+      hspi1.Init.Direction = SPI_DIRECTION_1LINE;
+      if (HAL_SPI_Init(&hspi1) != HAL_OK) {
+          Error_Handler();
+      }
+  }
   /* USER CODE END SPI1_Init 2 */
 
 }
@@ -520,6 +527,9 @@ static void MX_DMA_Init(void)
   /* DMA2_Stream3_IRQn interrupt configuration */
   HAL_NVIC_SetPriority(DMA2_Stream3_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(DMA2_Stream3_IRQn);
+  /* DMA2_Stream5_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA2_Stream5_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(DMA2_Stream5_IRQn);
   /* DMA2_Stream6_IRQn interrupt configuration */
   HAL_NVIC_SetPriority(DMA2_Stream6_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(DMA2_Stream6_IRQn);
@@ -684,6 +694,13 @@ void KEY_Task(void *argument)
 void StartTask04(void *argument)
 {
   /* USER CODE BEGIN StartTask04 */
+  extern volatile uint32_t g_flush_cnt, g_dma_done;
+  extern osThreadId_t lv_TimertaskHandle;
+
+  LOG("heap free = %lu\r\n", (unsigned long)xPortGetFreeHeapSize());
+  LOG("lv task   = %x\r\n", (unsigned)(uintptr_t)lv_TimertaskHandle);
+  LOG("stack min = %u\r\n", (unsigned)uxTaskGetStackHighWaterMark(NULL));
+
   osDelay(1000);
 
   if (!sd_mount()) {
@@ -701,6 +718,13 @@ void StartTask04(void *argument)
       vitals_t v;
       if (osMessageQueueGet(log_q, &v, NULL, 1000) == osOK) {
           sd_log_record(&v);
+      }
+
+      static uint32_t last = 0;
+      if (HAL_GetTick() - last > 2000) {
+          last = HAL_GetTick();
+          LOG("flush=%lu done=%lu\r\n",
+              (unsigned long)g_flush_cnt, (unsigned long)g_dma_done);
       }
   }
   /* USER CODE END StartTask04 */

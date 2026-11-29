@@ -237,6 +237,32 @@ time,hr,spo2,temp_x10,rr
 | `mount = 3`（NOT_READY） | `bsp_driver_sd.c` 强制切 4 位失败 | 注释该段 |
 | **HardFault，BFAR=0x20020000** | SDIO DMA 未配置，`HAL_DMA_Start_IT(NULL)` | CubeMX 开 SDIO_RX/TX DMA + NVIC |
 
+### 9. LVGL 缓冲区未对齐导致任务静默死亡
+
+`static uint8_t draw_buf[...]` 默认只有 **1 字节对齐**，而 LVGL 要求 **4 字节以上**：
+
+```c
+LV_ASSERT_FORMAT_MSG(buf1 == lv_draw_buf_align(buf1, cf), "buf1 is not aligned");
+```
+
+断言 → `lv_assert_failed()` → LVGL 任务原地死掉。**不报 HardFault、不重启**，现象只是"屏幕停在花屏、`disp_flush` 一次都不被调用"。
+
+**对策**：
+
+```c
+static uint8_t draw_buf[W * H * 2] __attribute__((aligned(8)));
+```
+
+> PC 模拟器上永远遇不到（x86 分配天然对齐），只有上 MCU 才会踩。
+
+### 10. SPI 方向：2LINES 也能用（易误判）
+
+排查"花屏"时一度怀疑是全双工模式下 MISO 悬空导致 OVR 中断，实际验证：**`SPI_DIRECTION_2LINES` 下阻塞发送和 DMA 发送都正常**，`HAL_SPI_Transmit_DMA` 的完成回调会清 OVR。
+
+真正的元凶是对齐问题（见第 9 条）。**注意不要被"同时改了两处、现象变了"误导归因**——改 1LINE 后仍然花屏，说明方向无关。
+
+当前工程用 `SPI_DIRECTION_1LINE`（屏幕只写不读，更省事），但这不是必须的。
+
 ## 进度
 
 - [x] FreeRTOS 任务框架 + 信号量
@@ -248,6 +274,7 @@ time,hr,spo2,temp_x10,rr
 - [x] RTC 时间（LSE + 备份寄存器）
 - [x] 编译优化与内存调优
 - [x] SD 卡数据记录（FATFS + CSV，1 位 SDIO + DMA）
+- [x] SPI DMA 刷屏 + 双缓冲
 - [ ] 传感器接入（MAX30102 / MLX90614 / HX711）
 - [ ] 报警状态机 + 声光报警
 - [ ] 趋势页（`lv_chart`）
