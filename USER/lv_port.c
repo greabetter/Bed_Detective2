@@ -21,10 +21,8 @@ static lv_display_t * disp;
 static uint8_t draw_buf1[LCD_W * 30 * 2] __attribute__((aligned(8)));   /* 19200 字节 */
 static uint8_t draw_buf2[LCD_W * 30 * 2] __attribute__((aligned(8)));
 
-static volatile bool s_dma_busy = false;
 volatile uint32_t g_flush_cnt   = 0;
 volatile uint32_t g_dma_done    = 0;
-volatile uint32_t g_dma_fail    = 0;
 
 static void disp_flush(lv_display_t * d, const lv_area_t * area, uint8_t * px_map)
 {
@@ -33,27 +31,22 @@ static void disp_flush(lv_display_t * d, const lv_area_t * area, uint8_t * px_ma
     uint16_t len = (uint16_t)(w * h * 2);
 
     g_flush_cnt++;
+
+    if (hspi1.hdmatx == NULL) {         /* 防止 HAL 解引用空指针 */
+        lv_display_flush_ready(d);      /* 屏幕不会更新，问题直接暴露 */
+        return;
+    }
+
     LCD_SetWindow(area->x1, area->y1, area->x2, area->y2);
 
     DC_DATA();
     CS_L();
 
-    if (hspi1.hdmatx != NULL) {
-        s_dma_busy = true;
-
-        if (HAL_SPI_Transmit_DMA(&hspi1, px_map, len) == HAL_OK) {
-            g_dma_fail &= 0xFFFF0000u;
-            return;              /* 完成在 HAL_SPI_TxCpltCallback 里通知 */
-        }
-
-        /* DMA 启动失败，退回阻塞发送 */
-        s_dma_busy = false;
-        LOG("dma start fail, fallback\r\n");
+    /* 启动成功由 HAL_SPI_TxCpltCallback 收尾；失败则在这里结束本次传输 */
+    if (HAL_SPI_Transmit_DMA(&hspi1, px_map, len) != HAL_OK) {
+        CS_H();
+        lv_display_flush_ready(d);
     }
-
-    HAL_SPI_Transmit(&hspi1, px_map, len, 1000);
-    CS_H();
-    lv_display_flush_ready(d);
 }
 
 /* DMA 发送完成（中断上下文） */
@@ -63,7 +56,6 @@ void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef * h)
         g_dma_done++;
 
         CS_H();
-        s_dma_busy = false;
 
         lv_display_flush_ready(disp);
     }
@@ -77,6 +69,7 @@ static void lv_log_cb(lv_log_level_t level, const char * buf)
 void lv_port_init(void)
 {
     lv_init();
+    lv_log_register_print_cb(lv_log_cb);    /* LVGL 警告走 UART */
     lv_tick_set_cb(HAL_GetTick);
 
     disp = lv_display_create(LCD_W, LCD_H);
@@ -85,5 +78,7 @@ void lv_port_init(void)
     lv_display_set_buffers(disp, draw_buf1, draw_buf2, sizeof(draw_buf1),
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
 
-    /* LOG 里 %p 在 lv_vsnprintf 下不可靠，去掉 */
+    if (hspi1.hdmatx == NULL) {
+        LOG("!! SPI DMA not linked !! screen will not update\r\n");
+    }
 }
