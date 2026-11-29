@@ -74,7 +74,7 @@ KEY_Task ──信号量──▶ lv_Timertask ──lv_timer_handler()──▶
 | `LV_USE_OS` | **`LV_OS_NONE`** | 单任务访问，不需要锁（配 `FREERTOS` 会死锁，见踩坑 5） |
 | `LV_DEF_REFR_PERIOD` | 33 ms | ≈30 fps |
 | 显示缓冲 | 320 × 40 × 2 = 25.6 KB | PARTIAL 局部刷新 |
-| 颜色格式 | `LV_COLOR_FORMAT_RGB565_SWAPPED` | ILI9341/ST7796 走 SPI 需要高字节先发 |
+| 颜色格式 | `LV_COLOR_FORMAT_RGB565_SWAPPED` | ST7796 走 SPI 需要高字节先发 |
 | 编译优化 | **`-Os`** | Debug 用 `-O0` 会 Flash 溢出且渲染慢 3–5 倍 |
 
 ---
@@ -278,8 +278,6 @@ static uint8_t draw_buf[W * H * 2] __attribute__((aligned(8)));
 - [ ] 传感器接入（MAX30102 / MLX90614 / HX711）
 - [ ] 报警状态机 + 声光报警
 - [ ] 趋势页（`lv_chart`）
-- [ ] SPI 改 DMA + 双缓冲
-- [ ] 第二块屏（ILI9341 床旁显示，SPI2）
 - [ ] WiFi 上报（ESP8266）
 
 ---
