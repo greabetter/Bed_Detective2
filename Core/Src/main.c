@@ -428,9 +428,10 @@ static void MX_SDIO_SD_Init(void)
   hsd.Init.HardwareFlowControl = SDIO_HARDWARE_FLOW_CONTROL_DISABLE;
   hsd.Init.ClockDiv = 0;
   /* USER CODE BEGIN SDIO_Init 2 */
-    /* 1 位模式；初始化交给 f_mount -> BSP_SD_Init 完成 */
-    hsd.Init.BusWide = SDIO_BUS_WIDE_1B;
-    hsd.Init.ClockDiv = 0;
+    /* CubeMX 生成的 BusWide 固定为 1B（已知 bug），这里手动改 4 位。
+       初始化仍由 f_mount -> BSP_SD_Init -> HAL_SD_Init + ConfigWideBusOperation 完成。 */
+    hsd.Init.BusWide  = SDIO_BUS_WIDE_4B;
+    hsd.Init.ClockDiv = 0;          /* 48MHz / 2 = 24MHz */
   /* USER CODE END SDIO_Init 2 */
 
 }

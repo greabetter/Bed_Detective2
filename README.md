@@ -187,20 +187,23 @@ LVGL 自带 `lv_snprintf` 不支持浮点（`LV_USE_FLOAT 0`）。
 |---|---|
 | 卡座 | 板载 SD 卡槽，SDIO 接口（U5） |
 | 连线 | CLK=PC12，CMD=PD2，D0=PC8，D1=PC9，D2=PC10，D3=PC11 |
-| 工作模式 | **1 位（SD 1 bit）**，24 MHz |
+| 工作模式 | **4 位（SD 4 bits）**，24 MHz |
 | 文件系统 | FATFS，FAT32，LFN 静态缓冲 |
+| 注意 | CubeMX 生成的 `BusWide` 恒为 1B（已知 bug），需在 `USER CODE BEGIN SDIO_Init 2` 手动改 4B |
 
-> 4 位模式在本板上不稳定：原理图中 CMD/DAT 线**没有外部上拉电阻**，仅靠 MCU 内部约 40 kΩ，切到 4 位后 ACMD6 阶段 CRC 出错。1 位模式（约 1–2 MB/s）对每秒几十字节的日志完全够用。
+> 4 位模式需要 CMD/DAT0~3 有可靠上拉。本板原理图未画外部上拉，仅靠 MCU 内部约 40 kΩ 时，切 4 位会在 ACMD6 阶段 CRC 出错——此时降到 1 位或降频（ClockDiv=6）即可。
 
 ### FATFS 配置
 
 ```c
-hsd.Init.BusWide = SDIO_BUS_WIDE_1B;
-hsd.Init.ClockDiv = 0;          /* 48 MHz / 2 = 24 MHz */
+/* USER CODE BEGIN SDIO_Init 2 */
+hsd.Init.BusWide  = SDIO_BUS_WIDE_4B;   /* CubeMX 生成的是 1B，需手动改 */
+hsd.Init.ClockDiv = 0;                  /* 48 MHz / 2 = 24 MHz */
+/* USER CODE END SDIO_Init 2 */
 ```
 
 - `f_mount(&fs, "", 1)` 会经 `disk_initialize → BSP_SD_Init → HAL_SD_Init` 完成全部初始化，**不要在其他地方重复调用 `HAL_SD_Init`**
-- `bsp_driver_sd.c` 里强制切 4 位的 `HAL_SD_ConfigWideBusOperation` 需注释掉
+- `bsp_driver_sd.c` 的 `BSP_SD_Init` 里 `HAL_SD_ConfigWideBusOperation(..., SDIO_BUS_WIDE_4B)` 要保留（4 位模式靠它切换）；若用 1 位则注释掉
 - SDIO **必须配 DMA**（SDIO_RX = DMA2 Stream3 Ch4，SDIO_TX = DMA2 Stream6 Ch4），因为 `sd_diskio.c` 的读路径就是 DMA + 消息队列
 
 ### 数据流
