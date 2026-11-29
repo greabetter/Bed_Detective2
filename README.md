@@ -175,6 +175,65 @@ LVGL 自带 `lv_snprintf` 不支持浮点（`LV_USE_FLOAT 0`）。
 
 ---
 
+---
+
+## SD 卡数据记录
+
+体征数据以 CSV 格式记录到 SD 卡，用于事后导出分析。
+
+### 硬件与接口
+
+| 项目 | 说明 |
+|---|---|
+| 卡座 | 板载 SD 卡槽，SDIO 接口（U5） |
+| 连线 | CLK=PC12，CMD=PD2，D0=PC8，D1=PC9，D2=PC10，D3=PC11 |
+| 工作模式 | **1 位（SD 1 bit）**，24 MHz |
+| 文件系统 | FATFS，FAT32，LFN 静态缓冲 |
+
+> 4 位模式在本板上不稳定：原理图中 CMD/DAT 线**没有外部上拉电阻**，仅靠 MCU 内部约 40 kΩ，切到 4 位后 ACMD6 阶段 CRC 出错。1 位模式（约 1–2 MB/s）对每秒几十字节的日志完全够用。
+
+### FATFS 配置
+
+```c
+hsd.Init.BusWide = SDIO_BUS_WIDE_1B;
+hsd.Init.ClockDiv = 0;          /* 48 MHz / 2 = 24 MHz */
+```
+
+- `f_mount(&fs, "", 1)` 会经 `disk_initialize → BSP_SD_Init → HAL_SD_Init` 完成全部初始化，**不要在其他地方重复调用 `HAL_SD_Init`**
+- `bsp_driver_sd.c` 里强制切 4 位的 `HAL_SD_ConfigWideBusOperation` 需注释掉
+- SDIO **必须配 DMA**（SDIO_RX = DMA2 Stream3 Ch4，SDIO_TX = DMA2 Stream6 Ch4），因为 `sd_diskio.c` 的读路径就是 DMA + 消息队列
+
+### 数据流
+
+```
+UI 模拟/传感器任务 ──osMessageQueuePut──▶ log_q ──▶ StartTask04（低优先级）
+                                                      └─ f_printf + f_sync
+```
+
+- `FATFS` / `FIL` 必须声明为 **static**（结构体约 550 字节，放任务栈上会导致栈溢出）
+- 写卡任务栈需 ≥ 4 KB
+- `f_sync` 每条一次，防掉电丢数据
+
+### 文件格式
+
+`vitals.csv`（追加写入）：
+
+```csv
+time,hr,spo2,temp_x10,rr
+2026-11-30 05:20:11,75,99,365,14
+```
+
+时间来自 RTC（LSE），温度放大 10 倍存整数，全程不碰浮点。
+
+### 踩坑
+
+| 现象 | 原因 | 解决 |
+|---|---|---|
+| `HAL_SD_Init = 1` | CMD 线无上拉，卡不响应 | GPIO 配 `GPIO_PULLUP` |
+| `wide = 1`（4 位切换失败） | 24 MHz + 无外部上拉 | 改 1 位，或降到 6 MHz |
+| `mount = 3`（NOT_READY） | `bsp_driver_sd.c` 强制切 4 位失败 | 注释该段 |
+| **HardFault，BFAR=0x20020000** | SDIO DMA 未配置，`HAL_DMA_Start_IT(NULL)` | CubeMX 开 SDIO_RX/TX DMA + NVIC |
+
 ## 进度
 
 - [x] FreeRTOS 任务框架 + 信号量
@@ -185,6 +244,7 @@ LVGL 自带 `lv_snprintf` 不支持浮点（`LV_USE_FLOAT 0`）。
 - [x] 页面切换（防重入）
 - [x] RTC 时间（LSE + 备份寄存器）
 - [x] 编译优化与内存调优
+- [x] SD 卡数据记录（FATFS + CSV，1 位 SDIO + DMA）
 - [ ] 传感器接入（MAX30102 / MLX90614 / HX711）
 - [ ] 报警状态机 + 声光报警
 - [ ] 趋势页（`lv_chart`）

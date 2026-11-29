@@ -20,14 +20,11 @@ static void disp_flush(lv_display_t * d, const lv_area_t * area, uint8_t * px_ma
     uint32_t w = lv_area_get_width(area);
     uint32_t h = lv_area_get_height(area);
 
-    LOG("F1 %d,%d %dx%d\r\n", area->x1, area->y1, w, h);
     LCD_SetWindow(area->x1, area->y1, area->x2, area->y2);
-    LOG("F2\r\n");
     DC_DATA();
     CS_L();
     HAL_SPI_Transmit(&hspi1, px_map, w * h * 2, 1000);
     CS_H();
-    LOG("F3\r\n");
     lv_display_flush_ready(d);
 }
 

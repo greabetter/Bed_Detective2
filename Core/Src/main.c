@@ -19,6 +19,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "cmsis_os.h"
+#include "fatfs.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -27,7 +28,9 @@
 #include "lv_port.h"
 #include "myTask.h"
 #include "key.h"
+
 #include "log.h"
+#include "sd/mysd.h"
 #include "ft6336.h"
 /* USER CODE END Includes */
 
@@ -50,6 +53,10 @@
 I2C_HandleTypeDef hi2c1;
 
 RTC_HandleTypeDef hrtc;
+
+SD_HandleTypeDef hsd;
+DMA_HandleTypeDef hdma_sdio_rx;
+DMA_HandleTypeDef hdma_sdio_tx;
 
 SPI_HandleTypeDef hspi1;
 
@@ -76,6 +83,13 @@ const osThreadAttr_t KEY_HandleTask_attributes = {
   .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityLow1,
 };
+/* Definitions for myTask04 */
+osThreadId_t myTask04Handle;
+const osThreadAttr_t myTask04_attributes = {
+  .name = "myTask04",
+  .stack_size = 1024 * 4,
+  .priority = (osPriority_t) osPriorityLow,
+};
 /* Definitions for myBinarySem01 */
 osSemaphoreId_t myBinarySem01Handle;
 const osSemaphoreAttr_t myBinarySem01_attributes = {
@@ -89,13 +103,16 @@ GPIO_PinState previous = GPIO_PIN_SET;
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
+static void MX_DMA_Init(void);
 static void MX_SPI1_Init(void);
 static void MX_RTC_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_USART1_UART_Init(void);
+static void MX_SDIO_SD_Init(void);
 void StartDefaultTask(void *argument);
 void lv_Timerhandler_Task(void *argument);
 void KEY_Task(void *argument);
+void StartTask04(void *argument);
 
 /* USER CODE BEGIN PFP */
 /* USER CODE END PFP */
@@ -158,10 +175,13 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
+  MX_DMA_Init();
   MX_SPI1_Init();
   MX_RTC_Init();
   MX_I2C1_Init();
   MX_USART1_UART_Init();
+  MX_SDIO_SD_Init();
+  MX_FATFS_Init();
   /* USER CODE BEGIN 2 */
   LCD_Init();
 
@@ -187,7 +207,7 @@ int main(void)
   /* USER CODE END RTOS_TIMERS */
 
   /* USER CODE BEGIN RTOS_QUEUES */
-  /* add queues, ... */
+  sd_log_queue_create();          /* 写卡队列 */
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
@@ -199,6 +219,9 @@ int main(void)
 
   /* creation of KEY_HandleTask */
   KEY_HandleTaskHandle = osThreadNew(KEY_Task, NULL, &KEY_HandleTask_attributes);
+
+  /* creation of myTask04 */
+  myTask04Handle = osThreadNew(StartTask04, NULL, &myTask04_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
@@ -252,7 +275,7 @@ void SystemClock_Config(void)
   RCC_OscInitStruct.PLL.PLLM = 8;
   RCC_OscInitStruct.PLL.PLLN = 336;
   RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
-  RCC_OscInitStruct.PLL.PLLQ = 4;
+  RCC_OscInitStruct.PLL.PLLQ = 7;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();
@@ -383,6 +406,36 @@ static void MX_RTC_Init(void)
 }
 
 /**
+  * @brief SDIO Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_SDIO_SD_Init(void)
+{
+
+  /* USER CODE BEGIN SDIO_Init 0 */
+
+  /* USER CODE END SDIO_Init 0 */
+
+  /* USER CODE BEGIN SDIO_Init 1 */
+
+  /* USER CODE END SDIO_Init 1 */
+  hsd.Instance = SDIO;
+  hsd.Init.ClockEdge = SDIO_CLOCK_EDGE_RISING;
+  hsd.Init.ClockBypass = SDIO_CLOCK_BYPASS_DISABLE;
+  hsd.Init.ClockPowerSave = SDIO_CLOCK_POWER_SAVE_DISABLE;
+  hsd.Init.BusWide = SDIO_BUS_WIDE_1B;
+  hsd.Init.HardwareFlowControl = SDIO_HARDWARE_FLOW_CONTROL_DISABLE;
+  hsd.Init.ClockDiv = 0;
+  /* USER CODE BEGIN SDIO_Init 2 */
+    /* 1 位模式；初始化交给 f_mount -> BSP_SD_Init 完成 */
+    hsd.Init.BusWide = SDIO_BUS_WIDE_1B;
+    hsd.Init.ClockDiv = 0;
+  /* USER CODE END SDIO_Init 2 */
+
+}
+
+/**
   * @brief SPI1 Initialization Function
   * @param None
   * @retval None
@@ -454,6 +507,25 @@ static void MX_USART1_UART_Init(void)
 }
 
 /**
+  * Enable DMA controller clock
+  */
+static void MX_DMA_Init(void)
+{
+
+  /* DMA controller clock enable */
+  __HAL_RCC_DMA2_CLK_ENABLE();
+
+  /* DMA interrupt init */
+  /* DMA2_Stream3_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA2_Stream3_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(DMA2_Stream3_IRQn);
+  /* DMA2_Stream6_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA2_Stream6_IRQn, 5, 0);
+  HAL_NVIC_EnableIRQ(DMA2_Stream6_IRQn);
+
+}
+
+/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
@@ -470,6 +542,7 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOH_CLK_ENABLE();
   __HAL_RCC_GPIOA_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
+  __HAL_RCC_GPIOD_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(ILI9341_CS_GPIO_Port, ILI9341_CS_Pin, GPIO_PIN_SET);
@@ -555,33 +628,21 @@ void lv_Timerhandler_Task(void *argument)
 {
   /* USER CODE BEGIN lv_Timerhandler_Task */
   /* Infinite loop */
-    LOG("BUILD %s %s\r\n", __DATE__, __TIME__);
-
-    LOG("1: touch init...\r\n");
     ft6336_init();
-    LOG("1: done\r\n");
-
-    LOG("2: lvgl init...\r\n");
     lv_port_init();
-    LOG("2: done\r\n");
-
-    LOG("3: ui init...\r\n");
     ui_init();
-    LOG("3: done\r\n");
 	  ft6336_indev_init();//触摸屏初始化
 	  static vitals_t v = { 76, 98, 36.5f, 16, 0 };
 	  ui_update(&v);
 		osSemaphoreAcquire(myBinarySem01Handle, 0);
+
   for(;;)
   {
-	  LOG("4: done\r\n");
 		if(osSemaphoreAcquire(myBinarySem01Handle,0)==osOK)
 		{
 			;
 		}
-		LOG("5: done\r\n");
 	lv_timer_handler();
-	LOG("6: done\r\n");
     osDelay(5);
   }
   /* USER CODE END lv_Timerhandler_Task */
@@ -610,6 +671,38 @@ void KEY_Task(void *argument)
     osDelay(20);
   }
   /* USER CODE END KEY_Task */
+}
+
+/* USER CODE BEGIN Header_StartTask04 */
+/**
+* @brief Function implementing the myTask04 thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartTask04 */
+void StartTask04(void *argument)
+{
+  /* USER CODE BEGIN StartTask04 */
+  osDelay(1000);
+
+  if (!sd_mount()) {
+      LOG("sd mount fail, retry...\r\n");
+      for (;;) {
+          osDelay(5000);
+          if (sd_mount()) break;
+      }
+  }
+
+  sd_log_open();
+
+  for (;;)
+  {
+      vitals_t v;
+      if (osMessageQueueGet(log_q, &v, NULL, 1000) == osOK) {
+          sd_log_record(&v);
+      }
+  }
+  /* USER CODE END StartTask04 */
 }
 
 /**

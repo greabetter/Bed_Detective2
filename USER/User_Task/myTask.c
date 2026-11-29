@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include "main.h"
+#include "sd/mysd.h"
 #include "log.h"
 
 extern RTC_HandleTypeDef hrtc;
@@ -213,6 +214,10 @@ static void sim_cb(lv_timer_t * t)
     v.level = 0;
 
     ui_update(&v);
+
+    if (log_q != NULL) {
+        osMessageQueuePut(log_q, &v, 0, 0);   /* 投递给写卡任务，满了就丢 */
+    }
 }
 
 /* ================= 初始化 ================= */
