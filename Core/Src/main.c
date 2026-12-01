@@ -34,6 +34,7 @@
 #include "sensors/aht20.h"
 #include "sensors/max30102.h"
 #include "sensors/ppg.h"
+#include "sensors/mlx90614.h"
 #include "ft6336.h"
 /* USER CODE END Includes */
 
@@ -353,7 +354,7 @@ static void MX_I2C2_Init(void)
 
   /* USER CODE END I2C2_Init 1 */
   hi2c2.Instance = I2C2;
-  hi2c2.Init.ClockSpeed = 400000;
+  hi2c2.Init.ClockSpeed = 100000;
   hi2c2.Init.DutyCycle = I2C_DUTYCYCLE_2;
   hi2c2.Init.OwnAddress1 = 0;
   hi2c2.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
@@ -747,6 +748,9 @@ void StartTask04(void *argument)
   LOG("max30102: init...\r\n");
   LOG("max30102: %s\r\n", max30102_init() ? "ready" : "NOT found");
 
+
+  LOG("mlx90614: init...\r\n");
+  LOG("mlx90614: %s\r\n", mlx90614_init() ? "ready" : "NOT found");
   osDelay(1000);
 
   if (!sd_mount()) {
@@ -778,6 +782,11 @@ void StartTask04(void *argument)
           uint16_t h10 = 0;
           if (aht20_read_x10(&t10, &h10)) {
               ui_env_set(t10, h10);      /* 交给 LVGL 任务刷新环境页 */
+          }
+
+          int16_t body_t10 = 0;
+          if (mlx90614_read_x10(&body_t10, NULL)) {
+              ui_temp_set(body_t10);        /* 交给 LVGL 任务显示 TEMP */
           }
 
           uint8_t hr = 0, spo2 = 0;

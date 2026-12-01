@@ -22,7 +22,8 @@ typedef struct {
 
 void ui_init(void);
 void ui_env_set(int16_t temp_x10, uint16_t humi_x10);   /* 其他任务写环境温湿度，LVGL 任务负责刷新 */
-void ui_vitals_set(uint8_t hr, uint8_t spo2);   /* 其他任务写心率血氧，LVGL 任务刷新 */
+void ui_vitals_set(uint8_t hr, uint8_t spo2);
+void ui_temp_set(int16_t temp_x10);              /* 体表温度 ×10，如 365 = 36.5℃ */   /* 其他任务写心率血氧，LVGL 任务刷新 */
 void ui_update(const vitals_t *v);
 
 

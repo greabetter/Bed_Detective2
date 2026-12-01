@@ -57,6 +57,16 @@ void ui_vitals_set(uint8_t hr, uint8_t spo2)
     s_ppg_vld  = true;
 }
 
+/* ================= 体表温度（MLX90614） ================= */
+static volatile int16_t s_body_t10 = 0;
+static volatile bool    s_body_vld = false;
+
+void ui_temp_set(int16_t temp_x10)
+{
+    s_body_t10 = temp_x10;
+    s_body_vld = true;
+}
+
 
 static void env_cb(lv_timer_t * t);
 
@@ -311,7 +321,7 @@ static void vitals_cb(lv_timer_t * t)
     vitals_t v;
     v.hr       = s_ppg_hr;
     v.spo2     = s_ppg_spo2;
-    v.temp     = 0.0f;                  /* 体表温度：MLX90614 未接入 */
+    v.temp     = s_body_vld ? ((float)s_body_t10 / 10.0f) : 0.0f;   /* MLX90614 体表温度 */
     v.rr       = 0;                     /* 呼吸：暂无传感器 */
     v.humi_x10 = 0;
     v.level    = 0;
@@ -346,7 +356,7 @@ void ui_init(void)
     lv_obj_set_style_border_width(line, 0, 0);
 
     lbl_rr   = row_create(main_scr, "RR",   "/min", 208);
-    lbl_temp = row_create(main_scr, "TEMP", "C",    278);
+    lbl_temp = row_create(main_scr, "SKIN", "C",    278);   /* 红外体表温度；核心体温待接触式传感器 */
 
     buttons_create(main_scr);
 
