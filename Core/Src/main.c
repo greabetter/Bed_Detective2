@@ -33,6 +33,7 @@
 #include "sd/mysd.h"
 #include "sensors/aht20.h"
 #include "sensors/max30102.h"
+#include "sensors/ppg.h"
 #include "ft6336.h"
 /* USER CODE END Includes */
 
@@ -760,9 +761,11 @@ void StartTask04(void *argument)
   for (;;)
   {
       vitals_t v;
-      if (osMessageQueueGet(log_q, &v, NULL, 1000) == osOK) {
+      if (osMessageQueueGet(log_q, &v, NULL, 100) == osOK) {
           sd_log_record(&v);
       }
+
+      ppg_sample();                      /* 每 ~100ms 把 FIFO 新样本收进缓冲 */
 
       static uint32_t last = 0;
       if (HAL_GetTick() - last > 2000) {
@@ -774,24 +777,16 @@ void StartTask04(void *argument)
           int16_t  t10 = 0;
           uint16_t h10 = 0;
           if (aht20_read_x10(&t10, &h10)) {
-              ui_env_set(t10, h10);        /* 交给 LVGL 任务刷新界面 */
-          } else {
-              LOG("aht20: read fail\r\n");
+              ui_env_set(t10, h10);      /* 交给 LVGL 任务刷新环境页 */
           }
 
-          {
-              int32_t red[8], ir[8];
-              uint8_t n = 8;
-              if (max30102_read_fifo(red, ir, &n) && n > 0) {
-                  for (int k = 0; k < 4; k++) {
-                      LOG("MAX[%d] IR=%ld RED=%ld\r\n", k,
-                          (long)ir[k], (long)red[k]);
-                  }
-                  LOG("MAX: n=%d\r\n", (int)n);
-                  max30102_test_consume();   /* 诊断 */
-              } else {
-                  max30102_dump();     /* 读不到数据时打印寄存器 */
-              }
+          uint8_t hr = 0, spo2 = 0;
+          if (ppg_calc(&hr, &spo2)) {
+              LOG("PPG: HR=%d SpO2=%d (n=%d)\r\n",
+                  hr, spo2, (int)ppg_count());
+              ui_vitals_set(hr, spo2);
+          } else {
+              LOG("PPG: collecting (n=%d)\r\n", (int)ppg_count());
           }
       }
   }

@@ -45,6 +45,19 @@ static lv_obj_t * lbl_env_humi;         /* 环境湿度（AHT20） */
 
 static uint8_t g_level = 0;
 
+/* ================= 心率血氧（MAX30102 + PPG） ================= */
+static volatile uint8_t s_ppg_hr   = 0;
+static volatile uint8_t s_ppg_spo2 = 0;
+static volatile bool    s_ppg_vld  = false;
+
+void ui_vitals_set(uint8_t hr, uint8_t spo2)
+{
+    s_ppg_hr   = hr;
+    s_ppg_spo2 = spo2;
+    s_ppg_vld  = true;
+}
+
+
 static void env_cb(lv_timer_t * t);
 
 /* ================= LVGL 断言处理（lv_conf.h 里注册） ================= */
@@ -290,13 +303,16 @@ static void clock_cb(lv_timer_t * t)
 }
 
 /* ================= 假数据（接传感器后删除） ================= */
-static void sim_cb(lv_timer_t * t)
+/* ================= 定时刷新主界面（真实数据） ================= */
+static void vitals_cb(lv_timer_t * t)
 {
+    if (!s_ppg_vld) return;             /* 还没测到有效心率血氧 */
+
     vitals_t v;
-    v.hr       = 72 + rand() % 8;
-    v.spo2     = 96 + rand() % 4;
-    v.temp     = 36.4f + (rand() % 5) * 0.1f;
-    v.rr       = 14 + rand() % 4;
+    v.hr       = s_ppg_hr;
+    v.spo2     = s_ppg_spo2;
+    v.temp     = 0.0f;                  /* 体表温度：MLX90614 未接入 */
+    v.rr       = 0;                     /* 呼吸：暂无传感器 */
     v.humi_x10 = 0;
     v.level    = 0;
 
@@ -306,7 +322,6 @@ static void sim_cb(lv_timer_t * t)
         osMessageQueuePut(log_q, &v, 0, 0);   /* 投递给写卡任务，满了就丢 */
     }
 }
-
 /* ================= 初始化 ================= */
 void ui_init(void)
 {
@@ -335,12 +350,12 @@ void ui_init(void)
 
     buttons_create(main_scr);
 
-    srand(HAL_GetTick());
 
-    lv_timer_create(sim_cb,   500,  NULL);
+    lv_timer_create(vitals_cb, 500, NULL);
     lv_timer_create(clock_cb, 1000, NULL);
     lv_timer_create(env_cb,   1000, NULL);
 }
+
 
 /* ================= 环境温湿度（AHT20） ================= */
 static volatile int16_t  s_env_t10 = 0;
@@ -381,19 +396,29 @@ void ui_update(const vitals_t * v)
     g_level = v->level;
 
     if (ui_is_main_active()) {
-        int t10 = (int)(v->temp * 10.0f + 0.5f);
+        if (v->spo2) lv_label_set_text_fmt(lbl_spo2, "%d", v->spo2);
+        else         lv_label_set_text(lbl_spo2, "--");
 
-        lv_label_set_text_fmt(lbl_spo2, "%d", v->spo2);
-        lv_label_set_text_fmt(lbl_hr,   "%d", v->hr);
-        lv_label_set_text_fmt(lbl_rr,   "%d", v->rr);
-        lv_label_set_text_fmt(lbl_temp, "%d.%d", t10 / 10, t10 % 10);
+        if (v->hr)   lv_label_set_text_fmt(lbl_hr, "%d", v->hr);
+        else         lv_label_set_text(lbl_hr, "--");
+
+        if (v->rr)   lv_label_set_text_fmt(lbl_rr, "%d", v->rr);
+        else         lv_label_set_text(lbl_rr, "--");
+
+        if (v->temp > 20.0f) {
+            int t10 = (int)(v->temp * 10.0f + 0.5f);
+            lv_label_set_text_fmt(lbl_temp, "%d.%d", t10 / 10, t10 % 10);
+            lv_obj_set_style_text_color(lbl_temp,
+                (t10 > 375) ? COLOR_ALARM : lv_color_black(), 0);
+        } else {
+            lv_label_set_text(lbl_temp, "--");
+            lv_obj_set_style_text_color(lbl_temp, lv_color_black(), 0);
+        }
 
         lv_obj_set_style_text_color(lbl_spo2,
-            (v->spo2 < 92) ? COLOR_ALARM : lv_color_black(), 0);
+            (v->spo2 && v->spo2 < 92) ? COLOR_ALARM : lv_color_black(), 0);
         lv_obj_set_style_text_color(lbl_hr,
-            (v->hr > 120 || v->hr < 50) ? COLOR_ALARM : lv_color_black(), 0);
-        lv_obj_set_style_text_color(lbl_temp,
-            (t10 > 375) ? COLOR_ALARM : lv_color_black(), 0);
+            (v->hr && (v->hr > 120 || v->hr < 50)) ? COLOR_ALARM : lv_color_black(), 0);
     }
 
     lv_color_t c;
