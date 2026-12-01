@@ -25,3 +25,7 @@ lvgl/
 # ---- system ----
 Thumbs.db
 .DS_Store
+# ---- 编辑器/手工备份 ----
+*.bak
+*.bak2
+*.bak[0-9]*

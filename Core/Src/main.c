@@ -31,6 +31,8 @@
 
 #include "log.h"
 #include "sd/mysd.h"
+#include "sensors/aht20.h"
+#include "sensors/max30102.h"
 #include "ft6336.h"
 /* USER CODE END Includes */
 
@@ -51,6 +53,7 @@
 
 /* Private variables ---------------------------------------------------------*/
 I2C_HandleTypeDef hi2c1;
+I2C_HandleTypeDef hi2c2;
 
 RTC_HandleTypeDef hrtc;
 
@@ -110,6 +113,7 @@ static void MX_RTC_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_USART1_UART_Init(void);
 static void MX_SDIO_SD_Init(void);
+static void MX_I2C2_Init(void);
 void StartDefaultTask(void *argument);
 void lv_Timerhandler_Task(void *argument);
 void KEY_Task(void *argument);
@@ -183,6 +187,7 @@ int main(void)
   MX_USART1_UART_Init();
   MX_SDIO_SD_Init();
   MX_FATFS_Init();
+  MX_I2C2_Init();
   /* USER CODE BEGIN 2 */
   LCD_Init();
 
@@ -332,6 +337,40 @@ static void MX_I2C1_Init(void)
 }
 
 /**
+  * @brief I2C2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_I2C2_Init(void)
+{
+
+  /* USER CODE BEGIN I2C2_Init 0 */
+
+  /* USER CODE END I2C2_Init 0 */
+
+  /* USER CODE BEGIN I2C2_Init 1 */
+
+  /* USER CODE END I2C2_Init 1 */
+  hi2c2.Instance = I2C2;
+  hi2c2.Init.ClockSpeed = 400000;
+  hi2c2.Init.DutyCycle = I2C_DUTYCYCLE_2;
+  hi2c2.Init.OwnAddress1 = 0;
+  hi2c2.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+  hi2c2.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+  hi2c2.Init.OwnAddress2 = 0;
+  hi2c2.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+  hi2c2.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+  if (HAL_I2C_Init(&hi2c2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN I2C2_Init 2 */
+
+  /* USER CODE END I2C2_Init 2 */
+
+}
+
+/**
   * @brief RTC Initialization Function
   * @param None
   * @retval None
@@ -455,7 +494,7 @@ static void MX_SPI1_Init(void)
   /* SPI1 parameter configuration*/
   hspi1.Instance = SPI1;
   hspi1.Init.Mode = SPI_MODE_MASTER;
-  hspi1.Init.Direction = SPI_DIRECTION_1LINE;
+  hspi1.Init.Direction = SPI_DIRECTION_2LINES;
   hspi1.Init.DataSize = SPI_DATASIZE_8BIT;
   hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
   hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
@@ -470,13 +509,13 @@ static void MX_SPI1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN SPI1_Init 2 */
-  /* 强制单向发送：屏幕只写不读，2LINES 下 MISO 悬空会不断触发 OVR → DMA 中断错误 */
+  /* 强制单向发送：屏幕只写不读，2LINES 下 MISO 悬空会不断触发 OVR → DMA 中断错误
   if (hspi1.Init.Direction != SPI_DIRECTION_1LINE) {
       hspi1.Init.Direction = SPI_DIRECTION_1LINE;
       if (HAL_SPI_Init(&hspi1) != HAL_OK) {
           Error_Handler();
       }
-  }
+  }*/
   /* USER CODE END SPI1_Init 2 */
 
 }
@@ -701,6 +740,12 @@ void StartTask04(void *argument)
   LOG("lv task   = %x\r\n", (unsigned)(uintptr_t)lv_TimertaskHandle);
   LOG("stack min = %u\r\n", (unsigned)uxTaskGetStackHighWaterMark(NULL));
 
+  LOG("aht20: init...\r\n");
+  LOG("aht20: %s\r\n", aht20_init() ? "ready" : "NOT found");
+
+  LOG("max30102: init...\r\n");
+  LOG("max30102: %s\r\n", max30102_init() ? "ready" : "NOT found");
+
   osDelay(1000);
 
   if (!sd_mount()) {
@@ -712,7 +757,6 @@ void StartTask04(void *argument)
   }
 
   sd_log_open();
-
   for (;;)
   {
       vitals_t v;
@@ -723,8 +767,32 @@ void StartTask04(void *argument)
       static uint32_t last = 0;
       if (HAL_GetTick() - last > 2000) {
           last = HAL_GetTick();
+
           LOG("flush=%lu done=%lu\r\n",
               (unsigned long)g_flush_cnt, (unsigned long)g_dma_done);
+
+          int16_t  t10 = 0;
+          uint16_t h10 = 0;
+          if (aht20_read_x10(&t10, &h10)) {
+              ui_env_set(t10, h10);        /* 交给 LVGL 任务刷新界面 */
+          } else {
+              LOG("aht20: read fail\r\n");
+          }
+
+          {
+              int32_t red[8], ir[8];
+              uint8_t n = 8;
+              if (max30102_read_fifo(red, ir, &n) && n > 0) {
+                  for (int k = 0; k < 4; k++) {
+                      LOG("MAX[%d] IR=%ld RED=%ld\r\n", k,
+                          (long)ir[k], (long)red[k]);
+                  }
+                  LOG("MAX: n=%d\r\n", (int)n);
+                  max30102_test_consume();   /* 诊断 */
+              } else {
+                  max30102_dump();     /* 读不到数据时打印寄存器 */
+              }
+          }
       }
   }
   /* USER CODE END StartTask04 */

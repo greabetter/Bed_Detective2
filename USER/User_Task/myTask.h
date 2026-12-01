@@ -16,10 +16,12 @@ typedef struct {
     uint8_t  spo2;    /* 血氧 % */
     float    temp;    /* 体表温度 ℃ */
     uint16_t rr;      /* 呼吸 次/分，没有就填 0 */
+    uint16_t humi_x10;/* 湿度 %RH × 10，如 583 = 58.3% */
     uint8_t  level;   /* 0=正常 1=注意 2=报警 */
 } vitals_t;
 
 void ui_init(void);
+void ui_env_set(int16_t temp_x10, uint16_t humi_x10);   /* 其他任务写环境温湿度，LVGL 任务负责刷新 */
 void ui_update(const vitals_t *v);
 
 
