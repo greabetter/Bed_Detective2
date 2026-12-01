@@ -17,6 +17,11 @@
 | 触摸 | **FT6336U** 电容触摸，I2C 接口，地址 `0x38` |
 | RTC | LSE 32.768 kHz 晶振 |
 | 调试串口 | USART1（PA9/PA10），115200 |
+| 环境温湿度 | **AHT20**，I2C2，地址 `0x38` |
+| 心率血氧 | **MAX30102**，I2C2，地址 `0x57` |
+| 体表温度 | **MLX90614**（DCC 版，3V 供电），I2C2，地址 `0x5A` |
+| 存储 | Micro SD 卡，SDIO **1 位模式** + DMA |
+| 上位通信 | ESP8266 WiFi（待接入） |
 
 ### 接线
 
@@ -45,6 +50,28 @@
 
 > 注意：这块模块的 5 个触摸脚在**电阻模式下定义完全不同**，上表是电容模式。
 
+**传感器（I2C2，400 kHz，PB10/PB11 共用）**
+
+| 传感器 | 地址 | SCL | SDA | 供电 |
+|---|---|---|---|---|
+| AHT20（温湿度） | `0x38` | PB10 | PB11 | 3.3V |
+| MAX30102（心率血氧） | `0x57` | PB10 | PB11 | 3.3V |
+| MLX90614（红外测温） | `0x5A` | PB10 | PB11 | **3.3V（DCC 版不能接 5V）** |
+
+> 三个器件地址不冲突，且都在同一个任务里串行访问，因此不需要总线互斥。
+>
+> MAX30102 模块 8 个引脚里只有 `VIN/GND/SCL/SDA` 要接；`INT` 可悬空，`RD/IRD` 是 LED 测试点，不用接。
+
+**SD 卡（SDIO 1 位模式 + DMA）**
+
+| SD 卡座 | F407 |
+|---|---|
+| CLK | PC12 |
+| CMD | PD2 |
+| D0 | PC8 |
+| D1~D3 | 不接（1 位模式） |
+| CD | GND（1 MΩ 下拉，始终认为卡在位） |
+
 ---
 
 ## 软件架构
@@ -53,14 +80,23 @@
 
 | 任务 | 优先级 | 栈 | 职责 |
 |---|---|---|---|
-| `KEY_Task` | Low1 | 512 B | 30 ms 扫描按键，释放二值信号量 |
+| `myTask04` | Low | **4 KB** | 传感器采集 + SD 写卡：每 100 ms 读 FIFO，每 2 s 计算心率血氧、读环境温湿度与体表温度 |
 | `lv_Timertask` | Low | **6 KB** | LVGL 主循环：`lv_timer_handler()`，5 ms 一轮 |
+| `KEY_Task` | Low1 | 512 B | 30 ms 扫描按键，释放二值信号量 |
 | `StartDefaultTask` | Normal | 512 B | 预留 |
 
 ```
-KEY_Task ──信号量──▶ lv_Timertask ──lv_timer_handler()──▶ disp_flush() ──SPI1──▶ ST7796
+myTask04 ─┬─ ppg_sample()      ──▶ MAX30102 FIFO ◀── I2C2
+          ├─ ppg_calc()        ──▶ ui_vitals_set()  → 心率 / 血氧
+          ├─ aht20_read_x10()  ──▶ ui_env_set()     → 环境温湿度
+          ├─ mlx90614_read_x10()──▶ ui_temp_set()   → 体表温度
+          └─ osMessageQueueGet(log_q) ──▶ f_printf ──▶ SDIO ──▶ SD 卡
+
+KEY_Task ──信号量──▶ lv_Timertask ──lv_timer_handler()──▶ disp_flush() ──SPI1+DMA──▶ ST7796
                           │
-                          └── indev_read_cb() ◀── I2C1 ◀── FT6336U
+                          ├── indev_read_cb() ◀── I2C1 ◀── FT6336U
+                          ├── vitals_cb()     ◀── 读 s_ppg_hr / s_ppg_spo2 / s_body_t10
+                          └── env_cb()        ◀── 读 s_env_t10 / s_env_h10
 ```
 
 **重要约定：LVGL 的所有 API 只在 `lv_Timertask` 中调用。** 其他任务只写共享变量或投递消息，不碰控件。
@@ -70,10 +106,10 @@ KEY_Task ──信号量──▶ lv_Timertask ──lv_timer_handler()──▶
 | 配置 | 值 | 说明 |
 |---|---|---|
 | `LV_COLOR_DEPTH` | 16 | RGB565 |
-| `LV_MEM_SIZE` | **64 KB** | 32/48 KB 会在创建控件时耗尽并触发断言 |
+| `LV_MEM_SIZE` | **48 KB** | 双缓冲占用了额外 RAM，从 64 KB 下调 |
 | `LV_USE_OS` | **`LV_OS_NONE`** | 单任务访问，不需要锁（配 `FREERTOS` 会死锁，见踩坑 5） |
 | `LV_DEF_REFR_PERIOD` | 33 ms | ≈30 fps |
-| 显示缓冲 | 320 × 40 × 2 = 25.6 KB | PARTIAL 局部刷新 |
+| 显示缓冲 | **双缓冲** 2 × (320 × 30 × 2) = 38.4 KB | PARTIAL 局部刷新，DMA 发送时 CPU 渲染另一块 |
 | 颜色格式 | `LV_COLOR_FORMAT_RGB565_SWAPPED` | ST7796 走 SPI 需要高字节先发 |
 | 编译优化 | **`-Os`** | Debug 用 `-O0` 会 Flash 溢出且渲染慢 3–5 倍 |
 
@@ -81,23 +117,39 @@ KEY_Task ──信号量──▶ lv_Timertask ──lv_timer_handler()──▶
 
 ## 界面
 
+### 主界面
+
 ```
-┌────────────────────────┐
-│ ● NORMAL      12:30    │  状态条：绿/黄/红 + LED + RTC 时间
-├────────────────────────┤
-│   SpO2       98   %    │  28 号字
-│   HR         76   bpm  │
-├────────────────────────┤
-│   RR         16   /min │
-│   TEMP       36.5 C    │  标注体表温度
-├────────────────────────┤
-│  [ DETAIL ] [ TREND ]  │  切换页面（带 400 ms 防重入）
-└────────────────────────┘
+┌──────────────────────────┐
+│ ● NORMAL        12:30    │  状态条：绿/黄/红 + LED + RTC 时间
+├──────────────────────────┤
+│   SpO2      97     %     │  28 号字
+│   HR        86    bpm    │
+├──────────────────────────┤
+│   RR        --    /min   │  无传感器时显示 "--"
+│   SKIN      33.7   C     │  红外体表温度（MLX90614）
+├──────────────────────────┤
+│ [DETAIL] [TREND] [ENV]   │  三个按钮，400 ms 防重入
+└──────────────────────────┘
+```
+
+### 环境页（点 ENV 进入）
+
+```
+┌──────────────────────────┐
+│ [BACK]                   │
+│  ENVIRONMENT (AHT20)     │
+│                          │
+│   TEMP      24.6   C     │  环境温度
+│   HUMI      58.3   %RH   │  环境湿度
+└──────────────────────────┘
 ```
 
 - 文案全英文：Montserrat 只有 ASCII，中文需要单独做子集字体
 - 颜色编码遵循医疗报警约定：`#00C853` / `#FFB300` / `#D50000`
+- 数据缺失时显示 `--` 而不是 0，避免误触发报警配色
 - 切页用 `LV_SCR_LOAD_ANIM_NONE`：SPI 屏上全屏动画太慢，容易堆积触摸事件
+- 环境页常驻：返回时用 `auto_del = false`，避免删除后控件指针悬空
 
 ---
 
